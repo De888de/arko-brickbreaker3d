@@ -1,3 +1,10 @@
+# Brick Breaker 3D — Telegram Mini App & Web
+
+Играть в Telegram: [@Arko_brickbreaker_bot](https://t.me/Arko_brickbreaker_bot) → `/start` → «🎮 Играть».
+Веб-версия: https://de888de.github.io/arko-brickbreaker3d/
+
+---
+
 # Brick Breaker 3D for the web
 
 The browser version of the game: HTML + JavaScript + WebAssembly. It plays
