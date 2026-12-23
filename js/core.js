@@ -14,8 +14,12 @@ export const POWER_UP_COUNT = 8;
 export const EventType = {
   PaddleHit: 0, WallHit: 1, BrickDamaged: 2, BrickBroken: 3, UnbreakableHit: 4,
   PowerUpCollected: 5, LaserFired: 6, LifeLost: 7, LevelCleared: 8, GameOver: 9,
+  BrickIgnited: 10, LaserDeflected: 11,
 };
-export const BrickType = { Normal: 0, Tough: 1, Unbreakable: 2 };
+export const BrickType = {
+  Normal: 0, Tough: 1, Unbreakable: 2, Glass: 3, Wood: 4, Stone: 5, Metal: 6, Ice: 7, Explosive: 8, Gold: 9,
+};
+export const MATERIAL_TEXTURE_COUNT = 7;
 
 // Field dimensions (world units), same as Game.h.
 export const FIELD_HALF_WIDTH = 6;
@@ -63,6 +67,8 @@ export class Core {
   setPaddleDirection(d) { this.m._bb_set_paddle_direction(d); }
   setPaddleTarget(x) { this.m._bb_set_paddle_target(x); }
   applyPowerUp(t) { this.m._bb_apply_power_up(t); }
+  // Bit mask of (1 << BrickType) for materials no earlier level had.
+  newMaterials() { return this.m._bb_new_materials(); }
   levelName() { return this.m.UTF8ToString(this.m._bb_level_name()); }
 
   // Returns a plain object describing the current game state.
@@ -79,8 +85,8 @@ export class Core {
       bricks: [], balls: [], powerUps: [], lasers: [],
     };
     let o = ptr + HEADER;
-    for (let i = 0, n = h(15); i < n; ++i, o += 8)
-      s.bricks.push({ x: f[o], y: f[o + 1], w: f[o + 2], h: f[o + 3], color: [f[o + 4], f[o + 5], f[o + 6]], type: f[o + 7] });
+    for (let i = 0, n = h(15); i < n; ++i, o += 10)
+      s.bricks.push({ x: f[o], y: f[o + 1], w: f[o + 2], h: f[o + 3], color: [f[o + 4], f[o + 5], f[o + 6]], type: f[o + 7], damage: f[o + 8], lit: f[o + 9] });
     for (let i = 0, n = h(16); i < n; ++i, o += 3)
       s.balls.push({ x: f[o], y: f[o + 1], stuck: f[o + 2] !== 0 });
     for (let i = 0, n = h(17); i < n; ++i, o += 3)
@@ -95,12 +101,12 @@ export class Core {
     const ptr = m._bb_take_events() >> 2;
     const f = m.HEAPF32;
     const events = [];
-    for (let i = 0, n = f[ptr], o = ptr + 1; i < n; ++i, o += 7)
-      events.push({ type: f[o], x: f[o + 1], y: f[o + 2], color: [f[o + 3], f[o + 4], f[o + 5]], powerUp: f[o + 6] });
+    for (let i = 0, n = f[ptr], o = ptr + 1; i < n; ++i, o += 9)
+      events.push({ type: f[o], x: f[o + 1], y: f[o + 2], color: [f[o + 3], f[o + 4], f[o + 5]], powerUp: f[o + 6], brick: f[o + 7], burnt: f[o + 8] !== 0 });
     return events;
   }
 
-  // kind: 0 brick, 1 floor, 2 metal
+  // kind: 0 brick, 1 floor, 2 metal, 3.. the brick materials
   texture(kind, size) {
     const ptr = this.m._bb_texture(kind, size);
     return { size, data: this.m.HEAPU8.slice(ptr, ptr + size * size * 4) };

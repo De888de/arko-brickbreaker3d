@@ -5,19 +5,43 @@ export const LEVELS = [
   "text": "name: Warm-up\nRRRRRRRRRR\nOOOOOOOOOO\nYYYYYYYYYY\nGGGGGGGGGG\nBBBBBBBBBB\nPPPPPPPPPP\n"
  },
  {
-  "file": "02-pyramid.txt",
+  "file": "02-glasshouse.txt",
+  "text": "name: Glasshouse\n# The ball flies through glass, so it reaches the gold quickly.\nLLLLLLLLLL\nLRRL$$LRRL\nLLLLLLLLLL\nYYLLYYLLYY\nGGGGLLGGGG\n.LLLLLLLL.\n"
+ },
+ {
+  "file": "03-pyramid.txt",
   "text": "name: Pyramid\n....TT....\n...RRRR...\n..OOOOOO..\n.YYYYYYYY.\nGGGGGGGGGG\nBB..BB..BB\n"
  },
  {
-  "file": "03-fortress.txt",
+  "file": "04-lumberyard.txt",
+  "text": "name: Lumberyard\n# Each stack burns down once its TNT goes off.\nWWW.RR.WWW\nWEW.RR.WEW\nWWW.RR.WWW\n....RR....\n.YYYYYYYY.\nWWWWTTWWWW\nWWWE..EWWW\n"
+ },
+ {
+  "file": "05-fortress.txt",
   "text": "name: Fortress\n# A tough core behind an unbreakable wall with two gaps.\nTTTTTTTTTT\nTRRRRRRRRT\nTOOOOOOOOT\n..........\nXXX.XX.XXX\n..........\nGGGGGGGGGG\n"
  },
  {
-  "file": "04-checkers.txt",
+  "file": "06-quarry.txt",
+  "text": "name: Quarry\n..SSSSSS..\n.SS$SS$SS.\nSSSESSESSS\nSBBSSSSBBS\nS.BB..BB.S\nGGGGGGGGGG\n"
+ },
+ {
+  "file": "07-checkers.txt",
   "text": "name: Checkers\nR.O.Y.G.B.\n.P.R.O.Y.G\nB.P.T.T.R.\n.O.Y.G.B.P\nX.X.X.X.X.\n"
  },
  {
-  "file": "05-gauntlet.txt",
+  "file": "08-frostworks.txt",
+  "text": "name: Frostworks\n# Ice keeps the ball slow, metal speeds it up again.\nIIIIIIIIII\nIMMIIIIMMI\nIM$IBBI$MI\nIIIIBBIIII\nLLIIIIIILL\n.M.LLLL.M.\nPPPPPPPPPP\n"
+ },
+ {
+  "file": "09-demolition.txt",
+  "text": "name: Demolition\nSSESSSSESS\nMSSS$$SSSM\nWWEWWWWEWW\nRRRREERRRR\nSSESSSSESS\nX.LLLLLL.X\nOOOOEEOOOO\n"
+ },
+ {
+  "file": "10-gauntlet.txt",
   "text": "name: Gauntlet\nTTTTTTTTTT\nRRRRRRRRRR\nX.X.XX.X.X\nOOOOOOOOOO\nYYYYYYYYYY\n.X..XX..X.\nGGGGGGGGGG\nBBBBBBBBBB\n"
+ },
+ {
+  "file": "11-vault.txt",
+  "text": "name: The Vault\n# Everything at once, with the gold locked inside.\nMMMMMMMMMM\nM$$EMME$$M\nMSSSSSSSSM\nMWWEWWEWWM\nX.LLLLLL.X\nIIIIEEIIII\nTTSSWWSSTT\nRRRRRRRRRR\n"
  }
 ];

@@ -31,6 +31,13 @@ bool cellInfo(char c, CellInfo *info)
     case 'P': *info = {Brick::Type::Normal, {0.65f, 0.40f, 0.90f}, 1, 10}; return true;
     case 'T': *info = {Brick::Type::Tough, {0.78f, 0.80f, 0.86f}, 2, 100}; return true;
     case 'X': *info = {Brick::Type::Unbreakable, {0.42f, 0.44f, 0.50f}, 0, 0}; return true;
+    case 'L': *info = {Brick::Type::Glass, {0.62f, 0.88f, 0.95f}, 1, 30}; return true;
+    case 'W': *info = {Brick::Type::Wood, {0.76f, 0.50f, 0.27f}, 2, 40}; return true;
+    case 'S': *info = {Brick::Type::Stone, {0.62f, 0.60f, 0.57f}, 3, 80}; return true;
+    case 'M': *info = {Brick::Type::Metal, {0.66f, 0.71f, 0.78f}, 4, 150}; return true;
+    case 'I': *info = {Brick::Type::Ice, {0.55f, 0.80f, 1.00f}, 1, 40}; return true;
+    case 'E': *info = {Brick::Type::Explosive, {0.85f, 0.16f, 0.12f}, 1, 50}; return true;
+    case '$': *info = {Brick::Type::Gold, {1.00f, 0.74f, 0.22f}, 2, 250}; return true;
     default: return false;
     }
 }
@@ -119,6 +126,7 @@ bool parse(const std::string &text, Level *level, std::string *error)
             b.type = info.type;
             b.color = info.color;
             b.hitsLeft = info.hits;
+            b.maxHits = info.hits;
             b.points = info.points;
             result.bricks.push_back(b);
         }

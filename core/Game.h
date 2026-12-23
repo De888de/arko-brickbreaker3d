@@ -58,12 +58,16 @@ struct GameEvent
         LifeLost,
         LevelCleared,
         GameOver,
+        BrickIgnited,      // wood caught fire or TNT was lit
+        LaserDeflected,    // a laser bolt bounced off metal
     };
 
     Type type;
     Vec2 position;
     Vec3 color;                                // brick color, if any
     PowerUp::Type powerUp = PowerUp::Type::Wide;    // for PowerUpCollected
+    Brick::Type brick = Brick::Type::Normal;        // for the brick and laser events
+    bool burnt = false;                             // destroyed by fire, not by impact
 };
 
 class Game
@@ -146,6 +150,10 @@ public:
     int levelCount() const { return int(m_levels.size()); }
     const std::string &levelName() const { return m_levels.at(m_levelIndex).name; }
 
+    // Special materials in the current level that no earlier level had, as a
+    // bit mask of (1 << Brick::Type). Used to introduce them to the player.
+    unsigned newMaterials() const;
+
     // Seconds left on the timed power-ups (0 when inactive).
     float wideTimeLeft() const { return m_wideTime; }
     float shrinkTimeLeft() const { return m_shrinkTime; }
@@ -170,14 +178,28 @@ private:
     void updatePowerUps(float dt);
     void updateLasers(float dt);
     void fireLaser();
-    // Takes one hit off a brick; returns true if it broke.
-    bool damageBrick(int index, bool smash);
-    void maybeDropPowerUp(const Vec2 &position);
+    // What hits a brick. Materials react differently to each.
+    enum class Damage {
+        Ball,
+        Fireball,
+        Laser,
+        Explosion,
+        Burn,  // the brick's own fuse ran out
+    };
+    // Damages a brick; returns true if it broke.
+    bool damageBrick(int index, Damage cause);
+    void igniteBrick(int index);
+    // Lights the wood and TNT directly next to a brick.
+    void spreadFire(int index);
+    void explode(const Vec2 &center);
+    void updateBricks(float dt);
+    void dropPowerUp(const Vec2 &position, bool guaranteed);
     void setBallSpeed(float speed);
     void applyBallSpeed(Ball &ball) const;
     void emitEvent(GameEvent::Type type, const Vec2 &position,
                    const Vec3 &color = Vec3(),
                    PowerUp::Type powerUp = PowerUp::Type::Wide);
+    void emitBrickEvent(GameEvent::Type type, const Brick &brick, bool burnt = false);
 
     State m_state = State::Title;
     State m_stateBeforePause = State::Ready;

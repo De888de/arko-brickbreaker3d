@@ -79,6 +79,19 @@ export function modelMatrix(cx, cy, cz, sx, sy, sz, angleDeg = 0) {
 }
 
 // Inverse transpose of the upper 3x3, for transforming normals.
+// Scale, then rotate by angleDeg around a unit axis, then translate.
+export function modelMatrixAxis(c, size, axis, angleDeg) {
+  const a = (angleDeg * Math.PI) / 180;
+  const s = Math.sin(a), k = Math.cos(a), t = 1 - k;
+  const [x, y, z] = axis;
+  return new Float32Array([
+    (t * x * x + k) * size[0], (t * x * y + s * z) * size[0], (t * x * z - s * y) * size[0], 0,
+    (t * x * y - s * z) * size[1], (t * y * y + k) * size[1], (t * y * z + s * x) * size[1], 0,
+    (t * x * z + s * y) * size[2], (t * y * z - s * x) * size[2], (t * z * z + k) * size[2], 0,
+    c[0], c[1], c[2], 1,
+  ]);
+}
+
 export function normalMatrix(m) {
   const a = m[0], b = m[4], c = m[8];
   const d = m[1], e = m[5], f = m[9];

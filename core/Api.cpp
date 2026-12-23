@@ -8,13 +8,14 @@
 //     6 paddleX  7 paddleY  8 paddleWidth  9 paddleHeight
 //     10 wide  11 shrink  12 catch  13 fire  14 laser  (seconds left)
 //     15 brickCount  16 ballCount  17 powerUpCount  18 laserCount
-//   then brickCount   x 8: x y w h r g b type   (alive bricks only)
+//   then brickCount   x 10: x y w h r g b type damage lit   (alive bricks only;
+//        damage 0..1, lit 0..1 progress of a burning brick or -1)
 //   then ballCount    x 3: x y stuck
 //   then powerUpCount x 3: x y type
 //   then laserCount   x 2: x y
 //
-// Events layout (floats, see bb_take_events): count, then count x 7:
-//   type x y r g b powerUpType
+// Events layout (floats, see bb_take_events): count, then count x 9:
+//   type x y r g b powerUpType brickType burnt
 
 #include <emscripten/emscripten.h>
 
@@ -26,6 +27,7 @@
 #include "Assets.h"
 #include "Game.h"
 #include "Level.h"
+#include "../../src/MaterialAssets.h"
 
 namespace {
 
@@ -85,6 +87,7 @@ EMSCRIPTEN_KEEPALIVE void bb_apply_power_up(int type)
         game().applyPowerUp(PowerUp::Type(type));
 }
 EMSCRIPTEN_KEEPALIVE void bb_set_drop_chance(float chance) { game().setDropChance(chance); }
+EMSCRIPTEN_KEEPALIVE unsigned bb_new_materials() { return game().newMaterials(); }
 EMSCRIPTEN_KEEPALIVE const char *bb_level_name() { return game().levelName().c_str(); }
 
 EMSCRIPTEN_KEEPALIVE const float *bb_snapshot()
@@ -113,7 +116,8 @@ EMSCRIPTEN_KEEPALIVE const float *bb_snapshot()
         if (!b.alive)
             continue;
         s.insert(s.end(), {b.position.x, b.position.y, b.size.x, b.size.y,
-                           b.color.x, b.color.y, b.color.z, float(int(b.type))});
+                           b.color.x, b.color.y, b.color.z, float(int(b.type)),
+                           b.damage(), b.isLit() ? b.litAmount() : -1.0f});
         ++bricks;
     }
     for (const Ball &b : g.balls())
@@ -136,20 +140,22 @@ EMSCRIPTEN_KEEPALIVE const float *bb_take_events()
     g_events.assign(1, float(events.size()));
     for (const GameEvent &e : events) {
         g_events.insert(g_events.end(), {float(int(e.type)), e.position.x, e.position.y,
-                                         e.color.x, e.color.y, e.color.z, float(int(e.powerUp))});
+                                         e.color.x, e.color.y, e.color.z, float(int(e.powerUp)),
+                                         float(int(e.brick)), e.burnt ? 1.0f : 0.0f});
     }
     return g_events.data();
 }
 
 // Assets. Each call overwrites the previous result of the same kind, so JS
 // copies the data out before asking for the next one.
-// kind: 0 brick, 1 floor, 2 metal. Returns size*size*4 RGBA bytes.
+// kind: 0 brick, 1 floor, 2 metal, then 3.. the MaterialAssets textures. Returns size*size*4 RGBA bytes.
 EMSCRIPTEN_KEEPALIVE const std::uint8_t *bb_texture(int kind, int size)
 {
     switch (kind) {
     case 0: g_texture = Assets::brickTexture(size); break;
     case 1: g_texture = Assets::floorTexture(size); break;
-    default: g_texture = Assets::metalTexture(size); break;
+    case 2: g_texture = Assets::metalTexture(size); break;
+    default: g_texture = MaterialAssets::texture(MaterialAssets::Texture(kind - 3), size); break;
     }
     return g_texture.data();
 }
@@ -162,11 +168,20 @@ EMSCRIPTEN_KEEPALIVE const float *bb_mesh(int kind, int *count)
     return g_floats.data();
 }
 
+// which: the Assets sounds, then the MaterialAssets sounds.
+static_assert(Assets::kSampleRate == MaterialAssets::kSampleRate);
 EMSCRIPTEN_KEEPALIVE int bb_sound_rate() { return Assets::kSampleRate; }
-EMSCRIPTEN_KEEPALIVE float bb_sound_volume(int which) { return Assets::soundVolume(Assets::Sound(which)); }
+EMSCRIPTEN_KEEPALIVE float bb_sound_volume(int which) 
+{
+    if (which >= Assets::kSoundCount)
+        return MaterialAssets::soundVolume(MaterialAssets::Sound(which - Assets::kSoundCount));
+    return Assets::soundVolume(Assets::Sound(which));
+}
 EMSCRIPTEN_KEEPALIVE const float *bb_sound(int which, int *count)
 {
-    g_floats = Assets::sound(Assets::Sound(which));
+    g_floats = which >= Assets::kSoundCount
+        ? MaterialAssets::sound(MaterialAssets::Sound(which - Assets::kSoundCount))
+        : Assets::sound(Assets::Sound(which));
     *count = int(g_floats.size());
     return g_floats.data();
 }

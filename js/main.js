@@ -5,12 +5,12 @@
 // A port of the desktop src/GameWidget.cpp.
 
 import {
-  Core, State, PowerUpType, POWER_UP_COUNT, EventType, BrickType,
+  Core, State, PowerUpType, POWER_UP_COUNT, EventType, BrickType, MATERIAL_TEXTURE_COUNT,
   FIELD_HALF_WIDTH, FIELD_HALF_HEIGHT, BALL_RADIUS, POWER_UP_WIDTH, POWER_UP_HEIGHT,
   LASER_WIDTH, LASER_HEIGHT,
 } from './core.js';
 import { Renderer, Material, Shape, MAX_POINT_LIGHTS, MAX_SHOCKWAVES } from './renderer.js';
-import { perspective, lookAt, multiply, invert, transform, modelMatrix } from './math.js';
+import { perspective, lookAt, multiply, invert, transform, modelMatrix, modelMatrixAxis, normalize } from './math.js';
 import { Sounds, Sound } from './sound.js';
 import { LEVELS } from '../build/levels.js';
 
@@ -23,6 +23,7 @@ const GRAVITY = 18;             // particle gravity, toward the floor (-z)
 const MAX_PARTICLES = 1500;
 const GHOST_LIFE = 0.18;        // seconds a trail ghost lasts
 const RIPPLE_LIFE = 0.7;        // seconds a shockwave lasts
+const RIPPLE_SPACING = 0.1;     // least seconds between two bricks' shockwaves
 const RIPPLE_MAX_RADIUS = 0.35; // in units of screen height
 const HIT_FLASH_LIFE = 0.15;
 const MAX_GHOSTS = 400;
@@ -41,6 +42,54 @@ const POWER_UP_LOOK = [
   { color: [0.45, 0.45, 0.50], label: '-' },  // Shrink
 ];
 
+const BRICK_LOOK = {
+  [BrickType.Normal]: { material: Material.Block, shininess: 48 },
+  [BrickType.Tough]: { material: Material.Block, shininess: 128 },
+  [BrickType.Unbreakable]: { material: Material.Block, shininess: 128 },
+  [BrickType.Glass]: { material: Material.BrickGlass, shininess: 160, reflect: 1, opacity: 0.9, castsShadow: false },
+  [BrickType.Wood]: { material: Material.BrickWood, shininess: 14 },
+  [BrickType.Stone]: { material: Material.BrickStone, shininess: 8 },
+  [BrickType.Metal]: { material: Material.BrickMetal, shininess: 110, reflect: 0.75, metallic: 1 },
+  [BrickType.Ice]: { material: Material.BrickIce, shininess: 120, reflect: 0.6, opacity: 0.95 },
+  [BrickType.Explosive]: { material: Material.BrickExplosive, shininess: 24 },
+  [BrickType.Gold]: { material: Material.BrickGold, shininess: 110, reflect: 0.55, metallic: 1 },
+};
+const MATERIAL_HINTS = [
+  [BrickType.Glass, 'Glass: the ball flies straight through'],
+  [BrickType.Wood, 'Wood: burns, and the fire spreads'],
+  [BrickType.Stone, 'Stone: cracks, then crumbles after 3 hits'],
+  [BrickType.Metal, 'Metal: 4 hits, speeds up the ball, deflects lasers'],
+  [BrickType.Ice, 'Ice: slows the ball down'],
+  [BrickType.Explosive, 'TNT: blows up everything around it'],
+  [BrickType.Gold, 'Gold: 2 hits, always drops a good power-up'],
+];
+const AREA = [0.45, 0.2];  // debris starts inside the brick
+
+// One kind of debris: how many pieces, how they look and how they move.
+const DEBRIS = {
+  count: 10, color: [1, 1, 1], size: [0.1, 0.1, 0.1], speed: 4,
+  life: 0.75,     // average seconds
+  gravity: 1,     // negative rises
+  drag: 0,        // slows down in the air, per second
+  bounce: 0.35,   // speed kept when hitting the floor
+  grow: 0,        // size gained over its life; 0 = shrinks instead
+  emissive: 0,
+  opacity: 1,     // below 1 = see-through, fades out
+  reflect: 0, metallic: 0,
+  round: false,   // sphere (or coin, when flattened) instead of a box
+  soft: false,    // smoke and dust
+};
+const ITEM_DEFAULTS = {
+  shininess: 32, emissive: 0, uvScale: [1, 1], castsShadow: true, energy: false, flash: 0,
+  opacity: 1,     // below 1 = blended, drawn after opaque items
+  reflect: 0,     // 0..1 fake sky reflection
+  metallic: 0,    // 1 = reflections take the item's color
+  damage: 0,      // 0..1 cracks, or dents if metallic
+  burn: 0,        // 0..1 charred and glowing
+  soft: false,    // fades towards the silhouette
+  seed: 0,        // varies cracks and embers between items
+};
+
 class App {
   constructor(core, canvas, hud, options) {
     this.core = core;
@@ -50,7 +99,8 @@ class App {
     this.cheats = options.cheats;
 
     this.renderer = new Renderer(canvas, {
-      textures: { brick: core.texture(0, 128), floor: core.texture(1, 256), metal: core.texture(2, 256) },
+      textures: { brick: core.texture(0, 128), floor: core.texture(1, 256), metal: core.texture(2, 256),
+        bricks: Array.from({ length: MATERIAL_TEXTURE_COUNT }, (_, i) => core.texture(3 + i, 256)) },
       meshes: { cube: core.mesh(0), sphere: core.mesh(1) },
     });
     this.sound = new Sounds(core);
@@ -59,6 +109,7 @@ class App {
     this.ghosts = [];
     this.ripples = [];
     this.hitFlashes = [];
+    this.flashLights = [];
     this.shake = 0;
     this.effectTime = 0;
     this.redFlash = 0;
@@ -146,21 +197,27 @@ class App {
           this.sound.play(Sound.Wall);
           break;
         case EventType.BrickDamaged:
-          this.sound.play(Sound.Tough);
-          this.spawnBurst(at, e.color, 6, 3, 0.08);
+          this.brickHitEffect(e);
           this.addShake(0.12);
           if (this.hitFlashes.length < MAX_HIT_FLASHES) this.hitFlashes.push({ x: e.x, y: e.y, life: HIT_FLASH_LIFE });
           break;
         case EventType.BrickBroken:
-          this.sound.play(Sound.Brick);
-          this.spawnBurst(at, e.color, 18, 5, 0.12);
+          this.brickBreakEffect(e);
           this.addShake(0.15);
-          this.ripples.push({ position: [e.x, e.y, 0], age: 0 });
+          // One shockwave is enough when a blast breaks many bricks at once.
+          if (!this.ripples.length || this.ripples.at(-1).age > RIPPLE_SPACING)
+            this.ripples.push({ position: [e.x, e.y, 0], age: 0 });
           break;
         case EventType.UnbreakableHit:
           this.sound.play(Sound.Unbreakable);
           this.spawnBurst(at, [1, 0.9, 0.6], 4, 2.5, 0.05);
           if (this.hitFlashes.length < MAX_HIT_FLASHES) this.hitFlashes.push({ x: e.x, y: e.y, life: HIT_FLASH_LIFE });
+          break;
+        case EventType.BrickIgnited:
+          this.sound.play(Sound.Ignite);
+          break;
+        case EventType.LaserDeflected:
+          this.brickHitEffect(e);
           break;
         case EventType.PowerUpCollected:
           this.sound.play(Sound.PowerUp);
@@ -186,20 +243,162 @@ class App {
   }
 
   spawnBurst(at, color, count, speed, size) {
-    for (let i = 0; i < count && this.particles.length < MAX_PARTICLES; ++i) {
+    this.spawnDebris(at, { count, color, size: [size, size, size], speed, emissive: 0.6 });
+  }
+
+  // debris: any of the DEBRIS fields. area: half extents of the start area.
+  spawnDebris(at, debris, area = [0, 0]) {
+    const look = { ...DEBRIS, ...debris };
+    for (let i = 0; i < look.count && this.particles.length < MAX_PARTICLES; ++i) {
       // Random direction biased upward (toward the camera, +z).
       const theta = Math.random() * 2 * Math.PI;
       const up = 0.3 + 0.7 * Math.random();
-      const s = speed * (0.4 + 0.6 * Math.random());
-      const maxLife = 0.5 + 0.5 * Math.random();
+      const s = look.speed * (0.4 + 0.6 * Math.random());
+      const maxLife = look.life * (0.67 + 0.66 * Math.random());
+      const tint = 0.85 + 0.3 * Math.random();
       this.particles.push({
-        p: [at[0], at[1], 0.2],
+        look,
+        p: [at[0] + (Math.random() * 2 - 1) * area[0], at[1] + (Math.random() * 2 - 1) * area[1], 0.2],
         v: [Math.cos(theta) * s, Math.sin(theta) * s, up * s * 1.2],
-        color,
-        size: size * (0.6 + 0.8 * Math.random()),
+        color: look.color.map((c) => c * tint),
+        axis: normalize([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]),
+        scale: 0.6 + 0.8 * Math.random(),
         life: maxLife,
         maxLife,
       });
+    }
+  }
+
+  brickHitEffect(e) {
+    const at = [e.x, e.y];
+    switch (e.brick) {
+      case BrickType.Wood:
+        this.sound.play(Sound.WoodHit);
+        this.spawnDebris(at, { count: 7, color: e.color, size: [0.24, 0.04, 0.04], speed: 3.2, life: 0.6 }, AREA);
+        break;
+      case BrickType.Stone:
+        this.sound.play(Sound.StoneHit);
+        this.spawnDebris(at, { count: 7, color: e.color, size: [0.11, 0.09, 0.09], speed: 2.8, life: 0.7,
+          gravity: 1.3, bounce: 0.25 }, AREA);
+        this.spawnDebris(at, { count: 3, color: e.color, size: [0.16, 0.16, 0.16], speed: 1.8, life: 0.8,
+          gravity: 0.03, drag: 2.5, grow: 1.6, opacity: 0.25, round: true, soft: true }, AREA);
+        break;
+      case BrickType.Metal:
+        this.sound.play(Sound.MetalHit);
+        this.spawnDebris(at, { count: 12, color: [1, 0.72, 0.32], size: [0.16, 0.022, 0.022], speed: 7, life: 0.4,
+          bounce: 0.5, emissive: 4 }, AREA);
+        break;
+      case BrickType.Gold:
+        this.sound.play(Sound.MetalHit);
+        this.spawnDebris(at, { count: 8, color: [1, 0.85, 0.4], size: [0.16, 0.022, 0.022], speed: 5, life: 0.4,
+          bounce: 0.5, emissive: 4 }, AREA);
+        break;
+      default:
+        this.sound.play(Sound.Tough);
+        this.spawnBurst(at, e.color, 6, 3, 0.08);
+        break;
+    }
+  }
+
+  // Each material comes apart its own way. src/GameWidget.cpp has the same table.
+  brickBreakEffect(e) {
+    const at = [e.x, e.y];
+    switch (e.brick) {
+      case BrickType.Glass:
+        this.sound.play(Sound.GlassBreak);
+        this.spawnDebris(at, { count: 26, color: [0.72, 0.93, 1], size: [0.24, 0.15, 0.018], speed: 4.4, life: 1,
+          bounce: 0.3, opacity: 0.6, reflect: 1 }, AREA);
+        this.spawnDebris(at, { count: 10, color: [0.9, 0.98, 1], size: [0.035, 0.035, 0.035], speed: 5, life: 0.6,
+          bounce: 0.4, emissive: 2.5 }, AREA);
+        break;
+      case BrickType.Wood:
+        if (e.burnt) {
+          this.sound.play(Sound.Sizzle);
+          this.spawnDebris(at, { count: 12, color: [0.07, 0.06, 0.055], size: [0.16, 0.07, 0.05], speed: 2, life: 0.9,
+            bounce: 0.15 }, AREA);
+          this.spawnDebris(at, { count: 18, color: [1, 0.5, 0.12], size: [0.045, 0.045, 0.045], speed: 2.4, life: 1.1,
+            gravity: -0.22, drag: 1.2, emissive: 4 }, AREA);
+          this.spawnDebris(at, { count: 6, color: [0.1, 0.095, 0.09], size: [0.24, 0.24, 0.24], speed: 1.8, life: 1,
+            gravity: -0.15, drag: 2.5, grow: 1.6, opacity: 0.35, round: true, soft: true }, AREA);
+          break;
+        }
+        this.sound.play(Sound.WoodBreak);
+        this.spawnDebris(at, { count: 20, color: e.color, size: [0.38, 0.055, 0.05], speed: 4.4, life: 0.95,
+          bounce: 0.3 }, AREA);
+        this.spawnDebris(at, { count: 5, color: e.color, size: [0.3, 0.12, 0.05], speed: 3, life: 1,
+          bounce: 0.3 }, AREA);
+        this.spawnDebris(at, { count: 6, color: [0.8, 0.62, 0.4], size: [0.2, 0.2, 0.2], speed: 1.8, life: 0.8,
+          gravity: 0.03, drag: 2.5, grow: 1.6, opacity: 0.25, round: true, soft: true }, AREA);
+        break;
+      case BrickType.Stone:
+        this.sound.play(Sound.StoneBreak);
+        this.spawnDebris(at, { count: 14, color: e.color, size: [0.23, 0.18, 0.17], speed: 3.2, life: 1.35,
+          gravity: 1.4, bounce: 0.2 }, AREA);
+        this.spawnDebris(at, { count: 12, color: e.color, size: [0.08, 0.07, 0.07], speed: 4.2, life: 0.9,
+          gravity: 1.3, bounce: 0.3 }, AREA);
+        this.spawnDebris(at, { count: 9, color: [0.62, 0.6, 0.56], size: [0.28, 0.28, 0.28], speed: 1.8, life: 0.8,
+          gravity: 0.03, drag: 2.5, grow: 1.6, opacity: 0.32, round: true, soft: true }, AREA);
+        break;
+      case BrickType.Metal:
+        if (e.burnt) {
+          this.sound.play(Sound.Sizzle);
+          this.spawnDebris(at, { count: 24, color: [1, 0.42, 0.08], size: [0.085, 0.085, 0.085], speed: 2.8, life: 1.2,
+            gravity: 1.2, bounce: 0.05, emissive: 3.5, round: true }, AREA);
+          this.spawnDebris(at, { count: 10, color: [1, 0.72, 0.32], size: [0.16, 0.022, 0.022], speed: 6, life: 0.4,
+            bounce: 0.5, emissive: 4 }, AREA);
+          this.spawnDebris(at, { count: 5, color: [0.1, 0.095, 0.09], size: [0.24, 0.24, 0.24], speed: 1.8, life: 1,
+            gravity: -0.15, drag: 2.5, grow: 1.6, opacity: 0.35, round: true, soft: true }, AREA);
+          break;
+        }
+        this.sound.play(Sound.MetalBreak);
+        this.spawnDebris(at, { count: 11, color: e.color, size: [0.32, 0.22, 0.03], speed: 4, life: 1.25,
+          gravity: 1.2, bounce: 0.45, reflect: 0.8, metallic: 1 }, AREA);
+        this.spawnDebris(at, { count: 26, color: [1, 0.72, 0.32], size: [0.16, 0.022, 0.022], speed: 8, life: 0.4,
+          bounce: 0.5, emissive: 4 }, AREA);
+        break;
+      case BrickType.Ice:
+        if (e.burnt) {
+          this.sound.play(Sound.Sizzle);
+          this.spawnDebris(at, { count: 12, color: e.color, size: [0.06, 0.06, 0.06], speed: 3, life: 0.7,
+            opacity: 0.7, reflect: 0.7, round: true }, AREA);
+          this.spawnDebris(at, { count: 12, color: [0.85, 0.93, 1], size: [0.28, 0.28, 0.28], speed: 1.8, life: 0.8,
+            gravity: -0.25, drag: 2.5, grow: 1.6, opacity: 0.28, round: true, soft: true }, AREA);
+          break;
+        }
+        this.sound.play(Sound.IceBreak);
+        this.spawnDebris(at, { count: 17, color: e.color, size: [0.18, 0.14, 0.12], speed: 3.6, life: 1,
+          bounce: 0.35, opacity: 0.75, reflect: 0.7 }, AREA);
+        this.spawnDebris(at, { count: 16, color: [0.88, 0.95, 1], size: [0.04, 0.04, 0.04], speed: 2.6, life: 1.4,
+          gravity: 0.07, drag: 1.8, emissive: 0.9 }, AREA);
+        this.spawnDebris(at, { count: 8, color: [0.8, 0.92, 1], size: [0.26, 0.26, 0.26], speed: 1.8, life: 0.8,
+          gravity: 0.03, drag: 2.5, grow: 1.6, opacity: 0.25, round: true, soft: true }, AREA);
+        break;
+      case BrickType.Explosive:
+        this.sound.play(Sound.Explosion);
+        this.spawnDebris(at, { count: 12, color: [1, 0.45, 0.1], size: [0.36, 0.36, 0.36], speed: 6, life: 0.45,
+          gravity: 0, drag: 5, grow: 1.3, opacity: 0.85, round: true, soft: true, emissive: 2 }, AREA);
+        this.spawnDebris(at, { count: 12, color: [0.1, 0.095, 0.09], size: [0.42, 0.42, 0.42], speed: 3.5, life: 1.2,
+          gravity: -0.12, drag: 3, grow: 1.6, opacity: 0.38, round: true, soft: true }, AREA);
+        this.spawnDebris(at, { count: 14, color: e.color, size: [0.18, 0.12, 0.03], speed: 7, life: 1,
+          bounce: 0.3 }, AREA);
+        this.spawnDebris(at, { count: 30, color: [1, 0.72, 0.32], size: [0.16, 0.022, 0.022], speed: 10, life: 0.4,
+          bounce: 0.5, emissive: 4 }, AREA);
+        if (this.flashLights.length < MAX_POINT_LIGHTS)
+          this.flashLights.push({ position: [e.x, e.y, 1], color: [9, 4, 1.2], radius: 8, life: 0.4, maxLife: 0.4 });
+        this.aberrationKick = Math.max(this.aberrationKick, 0.6);
+        this.addShake(0.3);
+        break;
+      case BrickType.Gold:
+        this.sound.play(Sound.GoldBreak);
+        this.spawnDebris(at, { count: 17, color: e.color, size: [0.13, 0.13, 0.03], speed: 4.2, life: 1.35,
+          bounce: 0.6, reflect: 1, metallic: 1, round: true }, AREA);
+        this.spawnDebris(at, { count: 16, color: [1, 0.88, 0.45], size: [0.04, 0.04, 0.04], speed: 4.5, life: 0.8,
+          gravity: 0.4, drag: 1, emissive: 3 }, AREA);
+        break;
+      default:
+        this.sound.play(Sound.Brick);
+        this.spawnBurst(at, e.color, 18, 5, 0.12);
+        break;
     }
   }
 
@@ -220,6 +419,24 @@ class App {
 
     for (const f of this.hitFlashes) f.life -= dt;
     this.hitFlashes = this.hitFlashes.filter((f) => f.life > 0);
+
+    for (const l of this.flashLights) l.life -= dt;
+    this.flashLights = this.flashLights.filter((l) => l.life > 0);
+
+    // Flames and smoke rise from burning wood, sparks fly from a lit fuse.
+    for (const b of s.bricks) {
+      if (b.lit < 0 || Math.random() > 45 * dt) continue;
+      if (b.type === BrickType.Wood) {
+        const smoke = Math.random() < 0.25;
+        this.spawnDebris([b.x, b.y], {
+          count: 1, color: smoke ? [0.10, 0.095, 0.09] : [1, 0.42, 0.08], size: [0.17, 0.17, 0.17], speed: 1.6,
+          life: smoke ? 0.9 : 0.45, gravity: -0.35, drag: 1.5, grow: smoke ? 1.5 : 0.2,
+          emissive: smoke ? 0 : 4, opacity: smoke ? 0.3 : 0.7, round: true, soft: true,
+        }, AREA);
+      } else {
+        this.spawnDebris([b.x, b.y], { count: 1, color: [1, 0.8, 0.4], size: [0.05, 0.05, 0.05], emissive: 4 }, AREA);
+      }
+    }
 
     // Ball trails: drop a fading ghost at each moving ball every frame.
     for (const g of this.ghosts) g.life -= dt;
@@ -242,14 +459,16 @@ class App {
 
     const floorZ = -0.3;
     for (const p of this.particles) {
-      p.v[2] -= GRAVITY * dt;
+      p.v[2] -= GRAVITY * p.look.gravity * dt;
+      const keep = Math.max(0, 1 - p.look.drag * dt);
+      p.v = p.v.map((v) => v * keep);
       p.p[0] += p.v[0] * dt;
       p.p[1] += p.v[1] * dt;
       p.p[2] += p.v[2] * dt;
       if (p.p[2] < floorZ) {
         // Bounce off the floor, losing most of the energy.
         p.p[2] = floorZ;
-        p.v = [p.v[0] * 0.6, p.v[1] * 0.6, -p.v[2] * 0.35];
+        p.v = [p.v[0] * 0.6, p.v[1] * 0.6, -p.v[2] * p.look.bounce];
       }
       p.life -= dt;
     }
@@ -260,9 +479,9 @@ class App {
 
   addBox(items, material, c, size, color, shininess = 32, angleZ = 0) {
     const item = {
-      shape: Shape.Cube, material,
+      ...ITEM_DEFAULTS, shape: Shape.Cube, material,
       model: modelMatrix(c[0], c[1], c[2], size[0], size[1], size[2], angleZ),
-      color, shininess, emissive: 0, uvScale: [1, 1], castsShadow: true, energy: false, flash: 0,
+      color, shininess,
     };
     items.push(item);
     return item;
@@ -270,9 +489,9 @@ class App {
 
   addSphere(items, c, radius, color) {
     const item = {
-      shape: Shape.Sphere, material: Material.Plain,
+      ...ITEM_DEFAULTS, shape: Shape.Sphere, material: Material.Plain,
       model: modelMatrix(c[0], c[1], c[2], radius, radius, radius),
-      color, shininess: 96, emissive: 0, uvScale: [1, 1], castsShadow: true, energy: false, flash: 0,
+      color, shininess: 96,
     };
     items.push(item);
     return item;
@@ -321,8 +540,17 @@ class App {
       .uvScale = [(2 * halfW) / 4, 1];
 
     for (const b of s.bricks) {
-      const shine = b.type === BrickType.Normal ? 48 : 128;
-      const item = this.addBox(items, Material.Block, [b.x, b.y, 0], [b.w, b.h, BLOCK_DEPTH], b.color, shine);
+      const look = BRICK_LOOK[b.type];
+      const item = this.addBox(items, look.material, [b.x, b.y, 0], [b.w, b.h, BLOCK_DEPTH], b.color);
+      Object.assign(item, look);
+      item.seed = b.x * 1.7 + b.y * 3.1 + 40;
+      if (look.material !== Material.Block) item.damage = b.damage;
+      if (b.type === BrickType.Explosive) {
+        item.color = [1, 1, 1];  // the texture has its own colors
+        if (b.lit >= 0) item.flash = 0.35 + 0.35 * Math.sin(this.effectTime * 60);
+      } else if (b.lit >= 0) {
+        item.burn = 0.3 + 0.7 * b.lit;
+      }
       for (const f of this.hitFlashes) {
         if ((f.x - b.x) ** 2 + (f.y - b.y) ** 2 < 0.01) item.flash = Math.max(item.flash, f.life / HIT_FLASH_LIFE);
       }
@@ -351,6 +579,18 @@ class App {
       }
     }
 
+    // Explosions and burning bricks light their surroundings.
+    for (const l of this.flashLights) {
+      if (lights.length < MAX_POINT_LIGHTS)
+        lights.push({ position: l.position, color: l.color.map((c) => c * l.life / l.maxLife), radius: l.radius });
+    }
+    for (const b of s.bricks) {
+      if (b.lit >= 0 && lights.length < MAX_POINT_LIGHTS) {
+        const flicker = 0.8 + 0.2 * Math.sin(this.effectTime * 23 + b.x * 5);
+        lights.push({ position: [b.x, b.y, 0.9], color: [2.6 * flicker, flicker, 0.25 * flicker], radius: 3 });
+      }
+    }
+
     // Falling power-up capsules sway as they fall.
     for (const p of s.powerUps) {
       this.addBox(items, Material.Block, [p.x, p.y, 0.1], [POWER_UP_WIDTH, POWER_UP_HEIGHT, 0.4],
@@ -373,11 +613,23 @@ class App {
     }
 
     for (const p of this.particles) {
+      const look = p.look;
       const k = p.life / p.maxLife;
-      const sz = p.size * (0.3 + 0.7 * k);
-      const item = this.addBox(items, Material.Plain, p.p, [sz, sz, sz], p.color, 16, p.life * 400);
-      item.emissive = 0.6 * k;
-      item.castsShadow = false;
+      const scale = p.scale * (look.grow > 0 ? 1 + look.grow * (1 - k) : 0.3 + 0.7 * k);
+      items.push({
+        ...ITEM_DEFAULTS,
+        shape: look.round ? Shape.Sphere : Shape.Cube,
+        material: Material.Plain,
+        model: modelMatrixAxis(p.p, look.size.map((v) => v * scale), p.axis, look.soft ? 0 : p.life * 400),
+        color: p.color,
+        shininess: look.reflect > 0 ? 96 : 16,
+        emissive: look.emissive * k,
+        reflect: look.reflect,
+        metallic: look.metallic,
+        soft: look.soft,
+        opacity: look.opacity < 1 ? look.opacity * Math.min(1, k * 1.5) : 1,
+        castsShadow: false,
+      });
     }
 
     return {
@@ -470,7 +722,7 @@ class App {
           + 'C catch   F fireball   L laser   - shrink (avoid!)';
         break;
       case State.Ready:
-        subtitle = `${tap} to launch`;
+        subtitle = `${tap} to launch${this.newMaterialHints()}`;
         dim = false;
         break;
       case State.Playing:
@@ -509,12 +761,19 @@ class App {
     ctx.font = font(Math.round(22 * Math.max(scale, 0.55)));
     ctx.textBaseline = 'top';
     // Without a title (Ready state) the hint sits lower, over the empty field.
-    let y = title ? H / 2 + 10 : (H * 2) / 3;
+    // Lines about new bricks need more room, so they start higher.
+    let y = title ? H / 2 + 10 : subtitle.includes('\n') ? H * 0.45 : (H * 2) / 3;
     const lineHeight = Math.round(28 * Math.max(scale, 0.55));
     for (const line of subtitle.split('\n')) {
       ctx.fillText(line, W / 2, y);
       y += lineHeight;
     }
+  }
+
+  newMaterialHints() {
+    const mask = this.core.newMaterials();
+    const hints = MATERIAL_HINTS.filter(([type]) => mask & (1 << type)).map(([, text]) => text);
+    return hints.length ? `\n\nNew bricks\n${hints.join('\n')}` : '';
   }
 
   // --- input ------------------------------------------------------------

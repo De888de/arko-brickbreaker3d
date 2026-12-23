@@ -7,7 +7,11 @@ import { lookAt, ortho, multiply, normalize, normalMatrix } from './math.js';
 
 export const MAX_POINT_LIGHTS = 8;
 export const MAX_SHOCKWAVES = 4;
-export const Material = { Plain: 0, Block: 1, Floor: 2, Metal: 3 };
+export const Material = {
+  Plain: 0, Block: 1, Floor: 2, Metal: 3,
+  // Brick faces, in MaterialAssets::Texture order.
+  BrickGlass: 4, BrickWood: 5, BrickStone: 6, BrickMetal: 7, BrickIce: 8, BrickExplosive: 9, BrickGold: 10,
+};
 export const Shape = { Cube: 0, Sphere: 1 };
 
 const SHADOW_MAP_SIZE = 2048;
@@ -43,7 +47,7 @@ function program(gl, vertex, fragment, name) {
 }
 
 export class Renderer {
-  // assets: { textures: {brick, floor, metal} as {size, data}, meshes: {cube, sphere} Float32Arrays }
+  // assets: { textures: {brick, floor, metal, bricks[]} as {size, data}, meshes: {cube, sphere} Float32Arrays }
   constructor(canvas, assets) {
     const gl = canvas.getContext('webgl2', {
       antialias: false, alpha: false, depth: false, stencil: false,
@@ -71,7 +75,7 @@ export class Renderer {
     this.meshes = [this.uploadMesh(assets.meshes.cube), this.uploadMesh(assets.meshes.sphere)];
 
     const white = { size: 4, data: new Uint8Array(4 * 4 * 4).fill(255) };
-    this.textures = [white, assets.textures.brick, assets.textures.floor, assets.textures.metal]
+    this.textures = [white, assets.textures.brick, assets.textures.floor, assets.textures.metal, ...assets.textures.bricks]
       .map((t) => this.makeTexture(t));
 
     this.createShadowMap();
@@ -299,9 +303,31 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.activeTexture(gl.TEXTURE0);
 
+    this.drawItems(frame, false);
+
+    // See-through items go last, over everything solid. They don't write
+    // depth, so overlapping smoke and shards don't cut holes in each other.
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    this.drawItems(frame, true);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DEPTH_TEST);
+  }
+
+  drawItems(frame, blended) {
+    const gl = this.gl;
+    const { u } = this.scene;
     let bound = -1;
     let boundShape = -1;
     for (const item of frame.items) {
+      if ((item.opacity < 1) !== blended) continue;
       if (item.material !== bound) {
         gl.bindTexture(gl.TEXTURE_2D, this.textures[item.material]);
         bound = item.material;
@@ -314,6 +340,13 @@ export class Renderer {
       gl.uniform2fv(u.uUvScale, item.uvScale);
       gl.uniform1i(u.uEffect, item.energy ? 1 : 0);
       gl.uniform1f(u.uFlash, item.flash);
+      gl.uniform1f(u.uOpacity, item.opacity);
+      gl.uniform1f(u.uReflect, item.reflect);
+      gl.uniform1f(u.uMetallic, item.metallic);
+      gl.uniform1f(u.uDamage, item.damage);
+      gl.uniform1f(u.uBurn, item.burn);
+      gl.uniform1f(u.uSoft, item.soft ? 1 : 0);
+      gl.uniform1f(u.uSeed, item.seed);
       const mesh = this.meshes[item.shape];
       if (item.shape !== boundShape) {
         gl.bindVertexArray(mesh.vao);
@@ -321,12 +354,6 @@ export class Renderer {
       }
       gl.drawArrays(gl.TRIANGLES, 0, mesh.count);
     }
-
-    gl.activeTexture(gl.TEXTURE1);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.DEPTH_TEST);
   }
 
   renderBloom(frame) {

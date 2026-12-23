@@ -62,10 +62,59 @@ uniform float uPointRadius[MAX_POINT_LIGHTS];
 uniform float uTime;
 uniform int uEffect;        // 0 none, 1 animated energy stripes
 uniform float uFlash;       // 0..1 white hit flash
+uniform float uOpacity;     // below 1 for see-through things
+uniform float uReflect;     // 0..1 strength of the fake sky reflection
+uniform float uMetallic;    // 1 = reflections take the surface color
+uniform float uDamage;      // 0..1, draws cracks (or dents on metal)
+uniform float uBurn;        // 0..1 charring with glowing embers
+uniform float uSoft;        // 1 = fade towards the silhouette (smoke, dust)
+uniform float uSeed;        // varies cracks and embers from brick to brick
 
 out vec4 fragColor;
 
 vec3 toLinear(vec3 c) { return pow(c, vec3(2.2)); }
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+
+float valueNoise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+// 1 on the borders between random cells, 0 inside them.
+float cracks(vec2 p, float width)
+{
+    p += 0.25 * vec2(valueNoise(p * 3.0), valueNoise(p * 3.0 + 9.0));
+    vec2 cell = floor(p);
+    float d1 = 8.0;
+    float d2 = 8.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            vec2 c = cell + vec2(x, y);
+            float d = distance(p, c + vec2(hash(c), hash(c + 57.0)));
+            if (d < d1) {
+                d2 = d1;
+                d1 = d;
+            } else if (d < d2) {
+                d2 = d;
+            }
+        }
+    }
+    return 1.0 - smoothstep(width * 0.4, width, d2 - d1);
+}
+
+// What a shiny surface mirrors: a dim night sky and two soft light strips.
+vec3 skyReflection(vec3 r)
+{
+    vec3 c = mix(vec3(0.02, 0.02, 0.05), vec3(0.22, 0.28, 0.45), smoothstep(-0.2, 1.0, r.z));
+    float a = (r.x * 0.8 + r.y * 0.5 - 0.30) * 6.0;
+    float b = (r.x * 0.8 + r.y * 0.5 - 0.62) * 12.0;
+    return c + vec3(1.1, 1.0, 0.9) * (exp(-a * a) + 0.6 * exp(-b * b));
+}
 
 float sunVisibility(vec3 n, vec3 l)
 {
@@ -86,7 +135,35 @@ void main()
     vec3 n = normalize(vNormal);
     vec3 v = normalize(uCameraPos - vWorldPos);
     vec3 l = normalize(-uLightDir);
-    vec3 albedo = toLinear(uColor) * toLinear(texture(uAlbedo, vUv * uUvScale).rgb);
+    vec4 tex = texture(uAlbedo, vUv * uUvScale);
+    vec3 albedo = toLinear(uColor) * toLinear(tex.rgb);
+    float alpha = uOpacity * tex.a;
+    vec2 facePos = vUv * vec2(2.0, 1.0);
+
+    if (uDamage > 0.0 && uMetallic > 0.5) {
+        // Dents: each hit adds a few round dimples that tilt the normal.
+        for (int i = 0; i < 6; ++i) {
+            if (float(i) >= uDamage * 7.0)
+                break;
+            vec2 c = vec2(hash(vec2(uSeed, float(i))) * 1.6 + 0.2, hash(vec2(float(i), uSeed)) * 0.7 + 0.15);
+            vec2 d = (facePos - c) / 0.26;
+            float k = 1.0 - smoothstep(0.0, 1.0, length(d));
+            if (n.z > 0.5)
+                n = normalize(n - vec3(d * k * 2.2, 0.0));
+            albedo *= 1.0 - 0.45 * k;
+        }
+    } else if (uDamage > 0.0) {
+        float line = cracks(facePos * 1.6 + uSeed, 0.05 + 0.08 * uDamage);
+        if (uDamage > 0.5)
+            line = max(line, cracks(facePos * 3.4 + uSeed + 20.0, 0.12));
+        albedo *= 1.0 - 0.88 * line;
+    }
+    float ember = 0.0;
+    if (uBurn > 0.0) {
+        float heat = valueNoise(facePos * 6.0 + vec2(uSeed, -uTime * 1.5));
+        ember = smoothstep(0.75 - 0.6 * uBurn, 1.0, heat) * (0.7 + 0.3 * sin(uTime * 17.0 + uSeed * 9.0));
+        albedo *= 1.0 - 0.85 * uBurn;
+    }
 
     // Hemisphere ambient: cool sky from above (+z), dark bounce from below.
     vec3 ambient = mix(vec3(0.03, 0.03, 0.05), vec3(0.16, 0.18, 0.28), n.z * 0.5 + 0.5) * albedo;
@@ -112,6 +189,16 @@ void main()
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
     color += rim * (0.25 * albedo + vec3(0.02));
     color += albedo * uEmissive;
+    color += vec3(5.0, 1.5, 0.25) * ember;
+
+    if (uReflect > 0.0) {
+        float fresnel = 0.12 + 0.88 * rim;
+        vec3 tint = mix(vec3(1.0), albedo * 1.4, uMetallic);
+        vec3 mirrored = skyReflection(reflect(-v, n)) * tint * uReflect * mix(fresnel, 1.0, uMetallic);
+        color += mirrored;
+        // Highlights on glass stay visible however clear it is.
+        alpha = min(1.0, alpha + (1.0 - uMetallic) * (uOpacity < 1.0 ? 1.0 : 0.0) * (0.5 * rim + mirrored.g));
+    }
 
     if (uEffect == 1) {
         // Energy capsule: bright diagonal bands sweep across the surface,
@@ -123,7 +210,9 @@ void main()
     }
 
     color = mix(color, vec3(3.0), uFlash);
-    fragColor = vec4(color, 1.0);
+    if (uSoft > 0.5)
+        alpha *= pow(max(dot(n, v), 0.0), 1.5);
+    fragColor = vec4(color, alpha);
 }
 `;
 

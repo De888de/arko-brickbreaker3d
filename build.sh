@@ -7,7 +7,7 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p build
 em++ -std=c++17 -O2 -Wall -Wextra \
-    core/Api.cpp core/Game.cpp core/Level.cpp core/Assets.cpp \
+    core/Api.cpp core/Game.cpp core/Level.cpp core/Assets.cpp ../src/MaterialAssets.cpp \
     -o build/bbcore.js \
     -sMODULARIZE=1 -sEXPORT_ES6=1 -sEXPORT_NAME=createBBCore \
     -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH=1 -sFILESYSTEM=0 \

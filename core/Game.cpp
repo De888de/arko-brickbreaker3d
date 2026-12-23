@@ -32,6 +32,15 @@ constexpr float kPowerUpDuration = 15.0f;    // seconds, timed power-ups
 constexpr float kLaserSpeed = 18.0f;
 constexpr float kLaserCooldown = 0.3f;
 
+// Brick materials.
+constexpr float kMetalSpeedUp = 0.25f;       // ball speed gained per bounce off metal
+constexpr float kIceSlowDown = 1.5f;         // ball speed lost per broken ice brick
+constexpr float kWoodBurnTime = 1.1f;        // seconds from ignition to ash
+constexpr float kFireSpreadTime = 0.45f;     // seconds until fire reaches the neighbors
+constexpr float kExplosiveFuse = 0.14f;      // delay between TNT bricks in a chain
+constexpr float kExplosionRadius = 1.3f;     // reaches bricks whose edge is this close
+constexpr int kExplosionHits = 3;            // enough for anything but intact metal
+
 Vec2 rotated(const Vec2 &v, float angle)
 {
     const float c = std::cos(angle);
@@ -208,6 +217,12 @@ void Game::emitEvent(GameEvent::Type type, const Vec2 &position, const Vec3 &col
         m_events.push_back({type, position, color, powerUp});
 }
 
+void Game::emitBrickEvent(GameEvent::Type type, const Brick &brick, bool burnt)
+{
+    if (m_events.size() < 256)
+        m_events.push_back({type, brick.position, brick.color, PowerUp::Type::Wide, brick.type, burnt});
+}
+
 void Game::update(float dt)
 {
     m_accumulator += (std::min)(dt, kMaxFrameTime);
@@ -230,6 +245,7 @@ void Game::step(float dt)
 
     updatePowerUps(dt);
     updateLasers(dt);
+    updateBricks(dt);
 
     if (m_bricksLeft == 0) {
         const bool last = m_levelIndex + 1 >= levelCount();
@@ -419,13 +435,22 @@ void Game::collideBricks(Ball &ball)
         return;
 
     const bool fire = m_fireTime > 0.0f;
-    const bool unbreakable = m_bricks.at(hitIndex).type == Brick::Type::Unbreakable;
-    const bool broke = damageBrick(hitIndex, fire);
+    const Brick::Type type = m_bricks.at(hitIndex).type;
+    const bool broke = damageBrick(hitIndex, fire ? Damage::Fireball : Damage::Ball);
 
-    // A fireball ploughs straight through anything it can break.
-    if (fire && !unbreakable) {
+    float speed = m_ballSpeed;
+    if (broke && type == Brick::Type::Ice)
+        speed = (std::max)(speed - kIceSlowDown, kBallStartSpeed);
+    else if (broke)
+        speed = (std::min)(speed + kBallSpeedUpPerBrick, kBallMaxSpeed);
+    else if (type == Brick::Type::Metal)
+        speed = (std::min)(speed + kMetalSpeedUp, kBallMaxSpeed);
+
+    // A fireball ploughs straight through anything it can break, and any
+    // ball flies on through shattering glass.
+    if ((fire && type != Brick::Type::Unbreakable) || type == Brick::Type::Glass) {
         if (broke)
-            setBallSpeed((std::min)(m_ballSpeed + kBallSpeedUpPerBrick, kBallMaxSpeed));
+            setBallSpeed(speed);
         return;
     }
 
@@ -435,54 +460,173 @@ void Game::collideBricks(Ball &ball)
         ball.velocity -= 2.0f * vn * bestNormal;
     ball.position += bestNormal * bestDepth;
 
-    if (broke)
-        setBallSpeed((std::min)(m_ballSpeed + kBallSpeedUpPerBrick, kBallMaxSpeed));
+    if (speed != m_ballSpeed)
+        setBallSpeed(speed);
     else
         applyBallSpeed(ball);
 }
 
-bool Game::damageBrick(int index, bool smash)
+bool Game::damageBrick(int index, Damage cause)
 {
     Brick &brick = m_bricks[index];
     if (brick.type == Brick::Type::Unbreakable) {
-        emitEvent(GameEvent::Type::UnbreakableHit, brick.position, brick.color);
+        if (cause != Damage::Explosion)
+            emitBrickEvent(GameEvent::Type::UnbreakableHit, brick);
         return false;
     }
 
-    brick.hitsLeft = smash ? 0 : brick.hitsLeft - 1;
+    if (cause == Damage::Laser) {
+        if (brick.type == Brick::Type::Metal) {
+            emitBrickEvent(GameEvent::Type::LaserDeflected, brick);
+            return false;
+        }
+        if (brick.type == Brick::Type::Wood && !brick.isLit()) {
+            igniteBrick(index);
+            return false;
+        }
+    }
+    // In a blast wood catches fire, and TNT goes off a moment later so that
+    // chain reactions are visible.
+    if (cause == Damage::Explosion
+        && (brick.type == Brick::Type::Explosive || brick.type == Brick::Type::Wood)) {
+        igniteBrick(index);
+        return false;
+    }
+
+    switch (cause) {
+    case Damage::Ball:
+    case Damage::Laser:
+        --brick.hitsLeft;
+        break;
+    case Damage::Explosion:
+        brick.hitsLeft -= kExplosionHits;
+        break;
+    case Damage::Fireball:
+    case Damage::Burn:
+        brick.hitsLeft = 0;
+        break;
+    }
+
     if (brick.hitsLeft > 0) {
-        brick.color *= 0.6f;  // show the damage
-        emitEvent(GameEvent::Type::BrickDamaged, brick.position, brick.color);
+        if (brick.type == Brick::Type::Tough)
+            brick.color *= 0.6f;  // show the damage (other materials show cracks or dents)
+        emitBrickEvent(GameEvent::Type::BrickDamaged, brick);
         return false;
     }
 
+    const bool burnt = cause == Damage::Burn || cause == Damage::Fireball;
     brick.alive = false;
+    brick.fuse = -1.0f;
     --m_bricksLeft;
     m_score += brick.points;
-    emitEvent(GameEvent::Type::BrickBroken, brick.position, brick.color);
-    maybeDropPowerUp(brick.position);
+    emitBrickEvent(GameEvent::Type::BrickBroken, brick, burnt);
+    dropPowerUp(brick.position, brick.type == Brick::Type::Gold);
+
+    if (cause == Damage::Fireball)
+        spreadFire(index);
+    if (brick.type == Brick::Type::Explosive)
+        explode(brick.position);
     return true;
 }
 
-void Game::maybeDropPowerUp(const Vec2 &position)
+void Game::igniteBrick(int index)
 {
-    if (std::uniform_real_distribution<float>(0.0f, 1.0f)(m_rng) >= m_dropChance)
+    Brick &brick = m_bricks[index];
+    if (!brick.alive || brick.isLit())
+        return;
+    if (brick.type == Brick::Type::Wood)
+        brick.fuseLength = kWoodBurnTime;
+    else if (brick.type == Brick::Type::Explosive)
+        brick.fuseLength = kExplosiveFuse;
+    else
+        return;
+    brick.fuse = brick.fuseLength;
+    emitBrickEvent(GameEvent::Type::BrickIgnited, brick);
+}
+
+void Game::spreadFire(int index)
+{
+    const Vec2 from = m_bricks.at(index).position;
+    const Vec2 size = m_bricks.at(index).size;
+    for (int i = 0; i < int(m_bricks.size()); ++i) {
+        if (i == index)
+            continue;
+        const Vec2 d = m_bricks.at(i).position - from;
+        const float cellsX = std::abs(d.x) / size.x;
+        const float cellsY = std::abs(d.y) / size.y;
+        // Side by side or directly above/below, allowing for the gaps.
+        if ((cellsX < 1.5f && cellsY < 0.5f) || (cellsX < 0.5f && cellsY < 1.5f))
+            igniteBrick(i);
+    }
+}
+
+void Game::explode(const Vec2 &center)
+{
+    for (int i = 0; i < int(m_bricks.size()); ++i) {
+        const Brick &b = m_bricks.at(i);
+        if (!b.alive)
+            continue;
+        const float dx = (std::max)(0.0f, std::abs(b.position.x - center.x) - b.size.x * 0.5f);
+        const float dy = (std::max)(0.0f, std::abs(b.position.y - center.y) - b.size.y * 0.5f);
+        if (dx * dx + dy * dy <= kExplosionRadius * kExplosionRadius)
+            damageBrick(i, Damage::Explosion);
+    }
+}
+
+void Game::updateBricks(float dt)
+{
+    for (int i = 0; i < int(m_bricks.size()); ++i) {
+        Brick &brick = m_bricks[i];
+        if (!brick.alive || !brick.isLit())
+            continue;
+        const float spreadAt = brick.fuseLength - kFireSpreadTime;
+        const bool spreads = brick.type == Brick::Type::Wood
+            && brick.fuse > spreadAt && brick.fuse - dt <= spreadAt;
+        brick.fuse = (std::max)(0.0f, brick.fuse - dt);
+        if (spreads)
+            spreadFire(i);
+        if (brick.fuse <= 0.0f)
+            damageBrick(i, Damage::Burn);
+    }
+}
+
+unsigned Game::newMaterials() const
+{
+    const auto materials = [this](int level) {
+        unsigned mask = 0;
+        for (const Brick &b : m_levels.at(level).bricks)
+            mask |= 1u << unsigned(b.type);
+        return mask;
+    };
+    unsigned mask = materials(m_levelIndex);
+    for (int i = 0; i < m_levelIndex; ++i)
+        mask &= ~materials(i);
+    const unsigned plain = (1u << unsigned(Brick::Type::Normal)) | (1u << unsigned(Brick::Type::Tough))
+        | (1u << unsigned(Brick::Type::Unbreakable));
+    return mask & ~plain;
+}
+
+void Game::dropPowerUp(const Vec2 &position, bool guaranteed)
+{
+    if (!guaranteed && std::uniform_real_distribution<float>(0.0f, 1.0f)(m_rng) >= m_dropChance)
         return;
 
     // Relative weights per type, in PowerUp::Type order. Extra lives and the
     // bad Shrink are rarer.
-    static constexpr int kWeights[PowerUp::kTypeCount] = {
+    int weights[PowerUp::kTypeCount] = {
         /* Wide */ 5, /* MultiBall */ 5, /* Slow */ 4, /* ExtraLife */ 1,
         /* Catch */ 4, /* Fireball */ 3, /* Laser */ 4, /* Shrink */ 3,
     };
+    if (guaranteed)
+        weights[int(PowerUp::Type::Shrink)] = 0;
     int total = 0;
-    for (int w : kWeights)
+    for (int w : weights)
         total += w;
 
     int roll = std::uniform_int_distribution<int>(0, total - 1)(m_rng);
     int type = 0;
-    while (roll >= kWeights[type]) {
-        roll -= kWeights[type];
+    while (roll >= weights[type]) {
+        roll -= weights[type];
         ++type;
     }
 
@@ -598,7 +742,7 @@ void Game::updateLasers(float dt)
             for (int b = 0; b < int(m_bricks.size()); ++b) {
                 const Brick &brick = m_bricks.at(b);
                 if (brick.alive && overlaps(bolt.position, boltSz, brick.position, brick.size)) {
-                    damageBrick(b, false);
+                    damageBrick(b, Damage::Laser);
                     remove = true;
                     break;
                 }

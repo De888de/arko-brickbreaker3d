@@ -1,10 +1,3 @@
-# Brick Breaker 3D — Telegram Mini App & Web
-
-Играть в Telegram: [@Arko_brickbreaker_bot](https://t.me/Arko_brickbreaker_bot) → `/start` → «🎮 Играть».
-Веб-версия: https://de888de.github.io/arko-brickbreaker3d/
-
----
-
 # Brick Breaker 3D for the web
 
 The browser version of the game: HTML + JavaScript + WebAssembly. It plays
@@ -18,7 +11,8 @@ Firefox or Safari, desktop or phone).
   and 2D physics (`Game.*`, a Qt-free port of `../src/Game.*` with the same
   fixed 240 Hz step), the level parser (`Level.*`), and the procedural
   assets (`Assets.*`: brick/floor/metal textures, cube and sphere meshes,
-  synthesized sound effects). `Api.cpp` is the C interface JS calls.
+  synthesized sound effects). The brick materials' textures and sounds come
+  from `../src/MaterialAssets.*`, shared with the desktop game. `Api.cpp` is the C interface JS calls.
 - `js/`: everything that touches the browser.
   - `core.js` loads the wasm module and turns its buffers into JS objects.
   - `renderer.js` + `shaders.js`: WebGL 2 port of the desktop renderer
@@ -56,7 +50,8 @@ Then, from `web/`:
 
     ./build.sh
 
-Rebuild after changing anything in `core/` or `../levels/`. JS changes need
+Rebuild after changing anything in `core/`, `../levels/` or
+`../src/MaterialAssets.*`. JS changes need
 no build, just a page reload.
 
 ## Controls
