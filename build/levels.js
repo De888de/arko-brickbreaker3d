@@ -9,8 +9,20 @@ export const LEVELS = [
   "text": "name: Glasshouse\n# The ball flies through glass, so it reaches the gold quickly.\nLLLLLLLLLL\nLRRL$$LRRL\nLLLLLLLLLL\nYYLLYYLLYY\nGGGGLLGGGG\n.LLLLLLLL.\n"
  },
  {
+  "file": "02-pyramid.txt",
+  "text": "name: Pyramid\n....TT....\n...RRRR...\n..OOOOOO..\n.YYYYYYYY.\nGGGGGGGGGG\nBB..BB..BB\n"
+ },
+ {
+  "file": "03-fortress.txt",
+  "text": "name: Fortress\n# A tough core behind an unbreakable wall with two gaps.\nTTTTTTTTTT\nTRRRRRRRRT\nTOOOOOOOOT\n..........\nXXX.XX.XXX\n..........\nGGGGGGGGGG\n"
+ },
+ {
   "file": "03-pyramid.txt",
   "text": "name: Pyramid\n....TT....\n...RRRR...\n..OOOOOO..\n.YYYYYYYY.\nGGGGGGGGGG\nBB..BB..BB\n"
+ },
+ {
+  "file": "04-checkers.txt",
+  "text": "name: Checkers\nR.O.Y.G.B.\n.P.R.O.Y.G\nB.P.T.T.R.\n.O.Y.G.B.P\nX.X.X.X.X.\n"
  },
  {
   "file": "04-lumberyard.txt",
@@ -19,6 +31,10 @@ export const LEVELS = [
  {
   "file": "05-fortress.txt",
   "text": "name: Fortress\n# A tough core behind an unbreakable wall with two gaps.\nTTTTTTTTTT\nTRRRRRRRRT\nTOOOOOOOOT\n..........\nXXX.XX.XXX\n..........\nGGGGGGGGGG\n"
+ },
+ {
+  "file": "05-gauntlet.txt",
+  "text": "name: Gauntlet\nTTTTTTTTTT\nRRRRRRRRRR\nX.X.XX.X.X\nOOOOOOOOOO\nYYYYYYYYYY\n.X..XX..X.\nGGGGGGGGGG\nBBBBBBBBBB\n"
  },
  {
   "file": "06-quarry.txt",
@@ -43,5 +59,17 @@ export const LEVELS = [
  {
   "file": "11-vault.txt",
   "text": "name: The Vault\n# Everything at once, with the gold locked inside.\nMMMMMMMMMM\nM$$EMME$$M\nMSSSSSSSSM\nMWWEWWEWWM\nX.LLLLLL.X\nIIIIEEIIII\nTTSSWWSSTT\nRRRRRRRRRR\n"
+ },
+ {
+  "file": "12-orbital.txt",
+  "text": "name: Orbital Ring\n# \u041a\u043e\u043b\u044c\u0446\u043e \u0432\u043e\u043a\u0440\u0443\u0433 \u044f\u0434\u0440\u0430: TNT \u0432 \u0446\u0435\u043d\u0442\u0440\u0435, \u0437\u043e\u043b\u043e\u0442\u043e \u0432 \u043a\u043e\u043b\u044c\u0446\u0435\n..XXXXXX..\n.X......X.\nX..TTTT..X\nX.T$$$$T.X\nX..TTTT..X\n.X......X.\n..XXXXXX..\nGGGGGGGGGG\n"
+ },
+ {
+  "file": "13-labyrinth.txt",
+  "text": "name: Labyrinth\n# \u041b\u0430\u0431\u0438\u0440\u0438\u043d\u0442 \u0438\u0437 \u043c\u0435\u0442\u0430\u043b\u043b\u0430 \u0438 \u043b\u044c\u0434\u0430\nMMMMMMMMMM\nM........M\nM.IIIIII.M\nM.I....I.M\nM.I.TT.I.M\nM.I....I.M\nM.IIIIII.M\nM........M\nMMMMMMMMMM\n"
+ },
+ {
+  "file": "14-supernova.txt",
+  "text": "name: Supernova\n# \u0412\u0437\u0440\u044b\u0432\u043d\u0430\u044f \u0432\u043e\u043b\u043d\u0430: \u043c\u043d\u043e\u0433\u043e TNT \u0438 \u0437\u043e\u043b\u043e\u0442\u0430\n....TT....\n...T$$T...\n..T$$$$T..\n.T$$TT$$T.\nT$$T..T$$T\n.T$$TT$$T.\n..T$$$$T..\n...T$$T...\n....TT....\nGGGGGGGGGG\n"
  }
 ];
